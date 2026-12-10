@@ -1,7 +1,7 @@
 
-const crypto = require("node:crypto");
+import crypto from "node:crypto";
 
-module.exports = async function handler(req, res) {
+export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
   }
@@ -10,36 +10,28 @@ module.exports = async function handler(req, res) {
   const githubToken = process.env.GITHUB_TOKEN;
 
   if (!secret || !githubToken) {
-    return res.status(500).json({
-      error: "Server environment variables missing"
-    });
+    return res.status(500).json({ error: "Server configuration missing" });
   }
 
-  const receivedSecret = req.headers["x-telegram-bot-api-secret-token"];
+  const received = req.headers["x-telegram-bot-api-secret-token"];
 
   if (
-    typeof receivedSecret !== "string" ||
-    receivedSecret.length !== secret.length ||
-    !crypto.timingSafeEqual(
-      Buffer.from(receivedSecret),
-      Buffer.from(secret)
-    )
+    typeof received !== "string" ||
+    received.length !== secret.length ||
+    !crypto.timingSafeEqual(Buffer.from(received), Buffer.from(secret))
   ) {
     return res.status(401).json({ error: "Unauthorized" });
   }
 
-  const message = req.body?.message;
-  const document = message?.document;
+  const document = req.body?.message?.document;
 
   if (!document || !document.file_name?.toLowerCase().endsWith(".html")) {
     return res.status(200).json({ ok: true, ignored: true });
   }
 
-  if (document.file_size && document.file_size > 20 * 1024 * 1024) {
+  if (document.file_size > 20 * 1024 * 1024) {
     return res.status(200).json({ ok: true, ignored: true, reason: "File too large" });
   }
-
-  const jobId = crypto.randomUUID();
 
   try {
     const response = await fetch(
@@ -55,7 +47,7 @@ module.exports = async function handler(req, res) {
         body: JSON.stringify({
           ref: "main",
           inputs: {
-            job_id: jobId,
+            job_id: crypto.randomUUID(),
             file_id: document.file_id,
             file_name: document.file_name
           }
@@ -64,18 +56,13 @@ module.exports = async function handler(req, res) {
     );
 
     if (!response.ok) {
-      const error = await response.text();
-      console.error("GitHub dispatch failed:", error);
+      console.error("GitHub API:", await response.text());
       return res.status(502).json({ error: "Could not start render job" });
     }
 
-    return res.status(200).json({
-      ok: true,
-      job_id: jobId,
-      message: "Video job queued"
-    });
+    return res.status(200).json({ ok: true, message: "Video job queued" });
   } catch (error) {
     console.error(error);
     return res.status(500).json({ error: "Internal server error" });
   }
-};
+}
