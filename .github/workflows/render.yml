@@ -1,11 +1,21 @@
 
-name: AutoTube Flow - Cloud Player
+name: AutoTube Flow - Cloud Renderer
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
+    inputs:
+      job_id:
+        description: "Video Job ID"
+        required: false
+        type: string
+      file_id:
+        description: "Telegram HTML File ID"
+        required: false
+        type: string
+      file_name:
+        description: "HTML File Name"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -16,10 +26,10 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - name: Download project
+      - name: Checkout project
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -35,14 +45,54 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Render test HTML to MP4
+      - name: Prepare HTML input
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          FILE_ID: ${{ inputs.file_id }}
+          FILE_NAME: ${{ inputs.file_name }}
         run: |
-          mkdir -p output
-          node src/render.js test-video.html output/test-video.mp4 10
+          mkdir -p input output
 
-      - name: Upload rendered MP4
+          if [ -n "$FILE_ID" ]; then
+            if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
+              echo "TELEGRAM_BOT_TOKEN secret is missing"
+              exit 1
+            fi
+
+            FILE_INFO=$(curl -fsS \
+              "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getFile?file_id=${FILE_ID}")
+
+            FILE_PATH=$(echo "$FILE_INFO" | jq -r '.result.file_path // empty')
+
+            if [ -z "$FILE_PATH" ]; then
+              echo "Telegram file path not found"
+              exit 1
+            fi
+
+            curl -fsS \
+              "https://api.telegram.org/file/bot${TELEGRAM_BOT_TOKEN}/${FILE_PATH}" \
+              -o input/video.html
+          else
+            cp test-video.html input/video.html
+          fi
+
+          if [ ! -s input/video.html ]; then
+            echo "HTML file is empty"
+            exit 1
+          fi
+
+          if [ "$(wc -c < input/video.html)" -gt 20971520 ]; then
+            echo "HTML file exceeds 20 MB"
+            exit 1
+          fi
+
+      - name: Render MP4
+        run: |
+          node src/render.js input/video.html output/video.mp4 60
+
+      - name: Upload video artifact
         uses: actions/upload-artifact@v4
         with:
-          name: autotube-test-video
-          path: output/test-video.mp4
+          name: autotube-video-${{ inputs.job_id || 'manual-test' }}
+          path: output/video.mp4
           retention-days: 3
