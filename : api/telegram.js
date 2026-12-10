@@ -1,68 +1,170 @@
-
 import crypto from "node:crypto";
+
+const OWNER = "hemrajfamda";
+const REPO = "autotube-flow";
+const WORKFLOW = "render.yml";
+const BRANCH = "main";
+
+function safeEqual(a, b) {
+  if (!a || !b) return false;
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function cleanCode(text) {
+  let code = String(text || "").trim();
+
+  // Remove Markdown code fences if present.
+  code = code.replace(/^```(?:html|javascript|js)?\s*/i, "");
+  code = code.replace(/\s*```$/, "");
+
+  // Wrap raw JavaScript in a basic HTML document.
+  if (
+    !/<html[\s>]/i.test(code) &&
+    !/<!doctype/i.test(code) &&
+    !/<canvas[\s>]/i.test(code) &&
+    !/<svg[\s>]/i.test(code)
+  ) {
+    code = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+html,body { margin:0; width:100%; height:100%; overflow:hidden; background:#000; }
+</style>
+</head>
+<body>
+<script>
+${code}
+</script>
+</body>
+</html>`;
+  }
+
+  return code;
+}
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed" });
+    return res.status(405).send("Method not allowed");
   }
 
-  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
-  const githubToken = process.env.GITHUB_TOKEN;
+  const secret = req.headers["x-telegram-bot-api-secret-token"];
 
-  if (!secret || !githubToken) {
-    return res.status(500).json({ error: "Server configuration missing" });
+  if (!safeEqual(secret, process.env.TELEGRAM_WEBHOOK_SECRET)) {
+    return res.status(401).send("Unauthorized");
   }
 
-  const received = req.headers["x-telegram-bot-api-secret-token"];
+  const token = process.env.GITHUB_TOKEN;
 
-  if (
-    typeof received !== "string" ||
-    received.length !== secret.length ||
-    !crypto.timingSafeEqual(Buffer.from(received), Buffer.from(secret))
-  ) {
-    return res.status(401).json({ error: "Unauthorized" });
-  }
-
-  const document = req.body?.message?.document;
-
-  if (!document || !document.file_name?.toLowerCase().endsWith(".html")) {
-    return res.status(200).json({ ok: true, ignored: true });
-  }
-
-  if (document.file_size > 20 * 1024 * 1024) {
-    return res.status(200).json({ ok: true, ignored: true, reason: "File too large" });
+  if (!token) {
+    return res.status(500).send("GitHub token is missing");
   }
 
   try {
+    const message = req.body?.message || req.body?.edited_message;
+
+    if (!message) {
+      return res.status(200).json({ ok: true, ignored: "No message" });
+    }
+
+    let inputs = {
+      job_id: crypto.randomUUID(),
+      file_id: "",
+      file_name: "",
+      html_code: ""
+    };
+
+    // Option 1: HTML document sent to the bot.
+    if (message.document) {
+      const doc = message.document;
+      const name = doc.file_name || "video.html";
+
+      if (!/\.(html|htm)$/i.test(name)) {
+        return res.status(200).json({
+          ok: true,
+          ignored: "Only HTML documents are supported"
+        });
+      }
+
+      if (doc.file_size && doc.file_size > 20 * 1024 * 1024) {
+        return res.status(200).json({
+          ok: true,
+          error: "HTML file exceeds Telegram's 20 MB download limit"
+        });
+      }
+
+      inputs.file_id = doc.file_id;
+      inputs.file_name = name;
+    }
+
+    // Option 2: HTML/JavaScript code sent as a text message.
+    else if (message.text) {
+      const code = cleanCode(message.text);
+
+      const looksLikeCode =
+        /<!doctype|<html|<body|<canvas|<svg|<script|<video|<iframe|document\.|window\.|requestAnimationFrame|function\s*\(/i.test(code);
+
+      if (!looksLikeCode) {
+        return res.status(200).json({
+          ok: true,
+          ignored: "Message does not look like HTML/JavaScript code"
+        });
+      }
+
+      if (Buffer.byteLength(code, "utf8") > 55000) {
+        return res.status(200).json({
+          ok: true,
+          error: "Code is too large. Please send it as an HTML document."
+        });
+      }
+
+      inputs.html_code = code;
+      inputs.file_name = "telegram-code.html";
+    } else {
+      return res.status(200).json({
+        ok: true,
+        ignored: "Unsupported message type"
+      });
+    }
+
     const response = await fetch(
-      "https://api.github.com/repos/hemrajfamda/autotube-flow/actions/workflows/render.yml/dispatches",
+      `https://api.github.com/repos/${OWNER}/${REPO}/actions/workflows/${WORKFLOW}/dispatches`,
       {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${githubToken}`,
-          Accept: "application/vnd.github+json",
+          "Accept": "application/vnd.github+json",
+          "Authorization": `Bearer ${token}`,
           "X-GitHub-Api-Version": "2022-11-28",
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          ref: "main",
-          inputs: {
-            job_id: crypto.randomUUID(),
-            file_id: document.file_id,
-            file_name: document.file_name
-          }
+          ref: BRANCH,
+          inputs
         })
       }
     );
 
     if (!response.ok) {
-      console.error("GitHub API:", await response.text());
-      return res.status(502).json({ error: "Could not start render job" });
+      const details = await response.text();
+      console.error("GitHub dispatch failed:", details);
+      return res.status(502).json({
+        ok: false,
+        error: "GitHub could not start the workflow"
+      });
     }
 
-    return res.status(200).json({ ok: true, message: "Video job queued" });
+    return res.status(200).json({
+      ok: true,
+      message: "Video job sent to GitHub Actions",
+      job_id: inputs.job_id
+    });
+
   } catch (error) {
-    console.error(error);
-    return res.status(500).json({ error: "Internal server error" });
+    console.error("Telegram webhook error:", error);
+    return res.status(500).json({ ok: false, error: "Internal error" });
   }
 }
+
