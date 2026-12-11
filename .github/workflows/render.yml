@@ -16,6 +16,10 @@ on:
         description: "HTML File Name"
         required: false
         type: string
+      html_code:
+        description: "HTML Code from Telegram"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -49,11 +53,24 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           FILE_ID: ${{ inputs.file_id }}
-          FILE_NAME: ${{ inputs.file_name }}
+          HTML_CODE: ${{ inputs.html_code }}
         run: |
           mkdir -p input output
 
-          if [ -n "$FILE_ID" ]; then
+          if [ -n "$HTML_CODE" ]; then
+            echo "Using HTML code from Telegram"
+
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          code = os.environ["HTML_CODE"]
+          Path("input/video.html").write_text(code, encoding="utf-8")
+          PY
+
+          elif [ -n "$FILE_ID" ]; then
+            echo "Downloading HTML document from Telegram"
+
             if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
               echo "TELEGRAM_BOT_TOKEN secret is missing"
               exit 1
@@ -72,17 +89,19 @@ jobs:
             curl -fsS \
               "https://api.telegram.org/file/bot${TELEGRAM_BOT_TOKEN}/${FILE_PATH}" \
               -o input/video.html
+
           else
+            echo "No Telegram input provided"
             cp test-video.html input/video.html
           fi
 
           if [ ! -s input/video.html ]; then
-            echo "HTML file is empty"
+            echo "HTML input is empty"
             exit 1
           fi
 
           if [ "$(wc -c < input/video.html)" -gt 20971520 ]; then
-            echo "HTML file exceeds 20 MB"
+            echo "HTML input exceeds 20 MB"
             exit 1
           fi
 
