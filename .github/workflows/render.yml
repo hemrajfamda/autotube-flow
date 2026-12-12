@@ -114,7 +114,7 @@ jobs:
       - name: Send MP4 to Telegram Group
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT_ID: ${{ inputs.chat_id }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           if [ -z "$CHAT_ID" ]; then
             echo "Telegram chat_id is missing"
