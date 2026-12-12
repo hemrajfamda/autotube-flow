@@ -54,12 +54,18 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Prepare HTML input
+        id: prepare
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           FILE_ID: ${{ inputs.file_id }}
           HTML_CODE: ${{ inputs.html_code }}
+          REQUESTED_JOB_ID: ${{ inputs.job_id }}
         run: |
           mkdir -p input output
+
+          JOB_ID="${REQUESTED_JOB_ID:-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}}"
+          echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
+          echo "created_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
 
           if [ -n "$HTML_CODE" ]; then
             python3 - <<'PY'
@@ -105,10 +111,12 @@ jobs:
           fi
 
       - name: Render MP4
+        id: render_video
         run: |
           node src/render.js input/video.html output/video.mp4 60
 
       - name: Send MP4 to Telegram Group
+        id: telegram_delivery
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -137,6 +145,7 @@ jobs:
         run: npm install --no-save googleapis
 
       - name: Upload MP4 to YouTube and Notify Telegram
+        id: youtube_upload
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -149,6 +158,11 @@ jobs:
           const fs = require("fs");
           const path = require("path");
           const { google } = require("googleapis");
+
+          function setOutput(name, value) {
+            const safe = String(value || "").replace(/[\r\n]+/g, " ").trim();
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${safe}\n`);
+          }
 
           function getMeta(html, name) {
             const tags = html.match(/<meta\b[^>]*>/gi) || [];
@@ -200,22 +214,6 @@ jobs:
           }
 
           async function uploadVideo() {
-            const required = [
-              "YOUTUBE_CLIENT_ID",
-              "YOUTUBE_CLIENT_SECRET",
-              "YOUTUBE_REFRESH_TOKEN"
-            ];
-
-            for (const name of required) {
-              if (!process.env[name]) {
-                throw new Error(name + " is missing");
-              }
-            }
-
-            if (!fs.existsSync("output/video.mp4")) {
-              throw new Error("MP4 file not found");
-            }
-
             const html = fs.readFileSync("input/video.html", "utf8");
 
             let title = getMeta(html, "youtube-title");
@@ -232,12 +230,32 @@ jobs:
             const hashtags = getMeta(html, "youtube-hashtags");
             const descriptionMeta = getMeta(html, "youtube-description");
 
-            const hashtagList = hashtags
-              .match(/#[\p{L}\p{N}_]+/gu) || [];
-
+            const hashtagList = hashtags.match(/#[\p{L}\p{N}_]+/gu) || [];
             const cleanTags = hashtagList
               .map(tag => tag.replace(/^#/, ""))
               .slice(0, 30);
+
+            setOutput("title", title);
+            setOutput("hashtags", hashtagList.join(" "));
+            setOutput("youtube_url", "");
+            setOutput("visibility", "public");
+            setOutput("upload_error", "");
+
+            const required = [
+              "YOUTUBE_CLIENT_ID",
+              "YOUTUBE_CLIENT_SECRET",
+              "YOUTUBE_REFRESH_TOKEN"
+            ];
+
+            for (const name of required) {
+              if (!process.env[name]) {
+                throw new Error(name + " is missing");
+              }
+            }
+
+            if (!fs.existsSync("output/video.mp4")) {
+              throw new Error("MP4 file not found");
+            }
 
             const description = [
               descriptionMeta || "Created with AutoTube Flow.",
@@ -288,6 +306,7 @@ jobs:
             }
 
             const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
+            setOutput("youtube_url", videoUrl);
 
             console.log("YouTube upload successful:", videoUrl);
 
@@ -302,6 +321,7 @@ jobs:
 
           uploadVideo().catch(async error => {
             console.error("YouTube upload failed:", error.message);
+            setOutput("upload_error", error.message);
 
             await notifyTelegram(
               "❌ AutoTube Flow: YouTube Upload Failed!\n\n" +
@@ -312,6 +332,87 @@ jobs:
             process.exitCode = 1;
           });
           NODE
+
+      - name: Send video record to AutoTube Dashboard
+        if: always()
+        env:
+          DASHBOARD_WEBHOOK_URL: ${{ secrets.DASHBOARD_WEBHOOK_URL }}
+          DASHBOARD_WEBHOOK_SECRET: ${{ secrets.DASHBOARD_WEBHOOK_SECRET }}
+          JOB_ID: ${{ steps.prepare.outputs.job_id }}
+          CREATED_AT: ${{ steps.prepare.outputs.created_at }}
+          VIDEO_TITLE: ${{ steps.youtube_upload.outputs.title }}
+          VIDEO_HASHTAGS: ${{ steps.youtube_upload.outputs.hashtags }}
+          YOUTUBE_URL: ${{ steps.youtube_upload.outputs.youtube_url }}
+          VISIBILITY: ${{ steps.youtube_upload.outputs.visibility }}
+          UPLOAD_ERROR: ${{ steps.youtube_upload.outputs.upload_error }}
+          RENDER_OUTCOME: ${{ steps.render_video.outcome }}
+          TELEGRAM_OUTCOME: ${{ steps.telegram_delivery.outcome }}
+          YOUTUBE_OUTCOME: ${{ steps.youtube_upload.outcome }}
+          FILE_NAME: ${{ inputs.file_name }}
+        run: |
+          if [ -z "$DASHBOARD_WEBHOOK_URL" ] || [ -z "$DASHBOARD_WEBHOOK_SECRET" ]; then
+            echo "Dashboard secrets are missing"
+            exit 1
+          fi
+
+          TITLE="${VIDEO_TITLE:-${FILE_NAME:-AutoTube Video}}"
+
+          if [ "$RENDER_OUTCOME" = "success" ] && \
+             [ "$TELEGRAM_OUTCOME" = "success" ] && \
+             [ "$YOUTUBE_OUTCOME" = "success" ]; then
+            STATUS="success"
+          else
+            STATUS="failed"
+          fi
+
+          if [ "$TELEGRAM_OUTCOME" = "success" ]; then
+            TELEGRAM_STATUS="sent"
+          elif [ "$TELEGRAM_OUTCOME" = "failure" ]; then
+            TELEGRAM_STATUS="failed"
+          else
+            TELEGRAM_STATUS="not_run"
+          fi
+
+          ERROR_TEXT="${UPLOAD_ERROR:-}"
+          if [ "$RENDER_OUTCOME" = "failure" ]; then
+            ERROR_TEXT="Video rendering failed"
+          elif [ "$TELEGRAM_OUTCOME" = "failure" ]; then
+            ERROR_TEXT="Telegram video delivery failed"
+          elif [ "$YOUTUBE_OUTCOME" = "failure" ] && [ -z "$ERROR_TEXT" ]; then
+            ERROR_TEXT="YouTube upload failed"
+          fi
+
+          PAYLOAD=$(jq -n \
+            --arg secret "$DASHBOARD_WEBHOOK_SECRET" \
+            --arg jobId "$JOB_ID" \
+            --arg title "$TITLE" \
+            --arg hashtags "$VIDEO_HASHTAGS" \
+            --arg status "$STATUS" \
+            --arg telegramStatus "$TELEGRAM_STATUS" \
+            --arg youtubeUrl "$YOUTUBE_URL" \
+            --arg visibility "${VISIBILITY:-public}" \
+            --arg createdAt "$CREATED_AT" \
+            --arg error "$ERROR_TEXT" \
+            '{
+              secret: $secret,
+              jobId: $jobId,
+              title: $title,
+              hashtags: $hashtags,
+              status: $status,
+              telegramStatus: $telegramStatus,
+              youtubeUrl: $youtubeUrl,
+              visibility: $visibility,
+              createdAt: $createdAt,
+              error: $error
+            }')
+
+          RESPONSE=$(curl -fsSL \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD" \
+            "$DASHBOARD_WEBHOOK_URL")
+
+          echo "Dashboard response received."
+          echo "$RESPONSE" | jq -c 'if type == "object" then {ok: .ok, success: .success, message: .message} else . end'
 
       - name: Upload video artifact
         if: always()
