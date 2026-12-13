@@ -24,6 +24,11 @@ on:
         description: "Telegram Group Chat ID"
         required: false
         type: string
+      queue_mode:
+        description: "AutoTube Queue Mode"
+        required: false
+        type: string
+        default: "manual"
 
 permissions:
   contents: read
@@ -56,7 +61,7 @@ jobs:
       - name: Prepare HTML input
         id: prepare
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ inputs.queue_mode == 'queue' && secrets.NEW_TELEGRAM_BOT_TOKEN || secrets.TELEGRAM_BOT_TOKEN }}
           FILE_ID: ${{ inputs.file_id }}
           HTML_CODE: ${{ inputs.html_code }}
           REQUESTED_JOB_ID: ${{ inputs.job_id }}
@@ -78,7 +83,7 @@ jobs:
 
           elif [ -n "$FILE_ID" ]; then
             if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
-              echo "TELEGRAM_BOT_TOKEN secret is missing"
+              echo "Telegram bot token is missing"
               exit 1
             fi
 
@@ -118,8 +123,8 @@ jobs:
       - name: Send MP4 to Telegram Group
         id: telegram_delivery
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ inputs.queue_mode == 'queue' && secrets.NEW_TELEGRAM_BOT_TOKEN || secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ inputs.queue_mode == 'queue' && inputs.chat_id || secrets.TELEGRAM_CHAT_ID }}
         run: |
           if [ -z "$CHAT_ID" ]; then
             echo "Telegram chat_id is missing"
@@ -147,8 +152,8 @@ jobs:
       - name: Upload MP4 to YouTube and Notify Telegram
         id: youtube_upload
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ inputs.queue_mode == 'queue' && secrets.NEW_TELEGRAM_BOT_TOKEN || secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ inputs.queue_mode == 'queue' && inputs.chat_id || secrets.TELEGRAM_CHAT_ID }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
