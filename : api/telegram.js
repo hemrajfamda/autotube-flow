@@ -74,30 +74,42 @@ export default async function handler(req, res) {
       job_id: crypto.randomUUID(),
       file_id: "",
       file_name: "",
-      html_code: ""
+      html_code: "",
+      chat_id: message.chat?.id ? String(message.chat.id) : "",
+      schedule_zip: "auto",
+      caption: String(message.caption || "").slice(0, 500)
     };
 
-    // Option 1: HTML document sent to the bot.
+    // Option 1: HTML or ZIP document sent to the bot.
     if (message.document) {
       const doc = message.document;
       const name = doc.file_name || "video.html";
+      const mime = String(doc.mime_type || "").toLowerCase();
 
-      if (!/\.(html|htm)$/i.test(name)) {
+      const isHtml = /\.(html|htm)$/i.test(name) || mime === "text/html";
+      const isZip =
+        /\.zip$/i.test(name) ||
+        mime === "application/zip" ||
+        mime === "application/x-zip-compressed" ||
+        mime === "multipart/x-zip";
+
+      if (!isHtml && !isZip) {
         return res.status(200).json({
           ok: true,
-          ignored: "Only HTML documents are supported"
+          ignored: "Only HTML and ZIP documents are supported"
         });
       }
 
       if (doc.file_size && doc.file_size > 20 * 1024 * 1024) {
         return res.status(200).json({
           ok: true,
-          error: "HTML file exceeds Telegram's 20 MB download limit"
+          error: "File exceeds Telegram's 20 MB download limit"
         });
       }
 
       inputs.file_id = doc.file_id;
-      inputs.file_name = name;
+      inputs.file_name = isZip && !/\.zip$/i.test(name) ? `${name}.zip` : name;
+      inputs.schedule_zip = isZip ? "all" : "auto";
     }
 
     // Option 2: HTML/JavaScript code sent as a text message.
@@ -117,7 +129,7 @@ export default async function handler(req, res) {
       if (Buffer.byteLength(code, "utf8") > 55000) {
         return res.status(200).json({
           ok: true,
-          error: "Code is too large. Please send it as an HTML document."
+          error: "Code is too large. Please send it as an HTML or ZIP document."
         });
       }
 
@@ -158,7 +170,9 @@ export default async function handler(req, res) {
 
     return res.status(200).json({
       ok: true,
-      message: "Video job sent to GitHub Actions",
+      message: inputs.schedule_zip === "all"
+        ? "ZIP job sent to GitHub Actions for scheduling"
+        : "Video job sent to GitHub Actions",
       job_id: inputs.job_id
     });
 

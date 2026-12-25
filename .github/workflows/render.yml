@@ -29,9 +29,26 @@ on:
         required: false
         type: string
         default: "manual"
+      zip_entry:
+        description: "Specific HTML entry inside a ZIP archive"
+        required: false
+        type: string
+      duration:
+        description: "Video duration in seconds (optional)"
+        required: false
+        type: string
+      schedule_zip:
+        description: "ZIP mode: auto, all, or immediate"
+        required: false
+        type: string
+        default: "auto"
+      caption:
+        description: "Optional Telegram caption / schedule note"
+        required: false
+        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   render:
@@ -47,34 +64,35 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install FFmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg jq
-
-      - name: Install packages
-        run: npm install
-
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-
       # ==========================================
-      # 1. PREPARE HTML INPUT
+      # 1. PREPARE HTML OR ZIP INPUT
       # ==========================================
 
-      - name: Prepare HTML input
+      - name: Prepare HTML or ZIP input
         id: prepare
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           TELEGRAM_BOT_TOKEN: ${{ inputs.queue_mode == 'queue' && secrets.NEW_TELEGRAM_BOT_TOKEN || secrets.TELEGRAM_BOT_TOKEN }}
           FILE_ID: ${{ inputs.file_id }}
+          INPUT_FILE_NAME: ${{ inputs.file_name }}
           HTML_CODE: ${{ inputs.html_code }}
           REQUESTED_JOB_ID: ${{ inputs.job_id }}
+          ZIP_ENTRY: ${{ inputs.zip_entry }}
+          DURATION: ${{ inputs.duration }}
+          SCHEDULE_ZIP: ${{ inputs.schedule_zip || 'auto' }}
+          CAPTION: ${{ inputs.caption }}
+          QUEUE_MODE: ${{ inputs.queue_mode || 'manual' }}
+          CHAT_ID: ${{ inputs.chat_id || secrets.TELEGRAM_CHAT_ID }}
+          DEFAULT_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           mkdir -p input output
 
           JOB_ID="${REQUESTED_JOB_ID:-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}}"
           echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
           echo "created_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+
+          TARGET_INPUT="input/video.html"
+          FILE_UNIQUE_ID=""
 
           if [ -n "$HTML_CODE" ]; then
             python3 - <<'PY'
@@ -95,32 +113,55 @@ jobs:
               "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getFile?file_id=${FILE_ID}")
 
             FILE_PATH=$(echo "$FILE_INFO" | jq -r '.result.file_path // empty')
+            FILE_UNIQUE_ID=$(echo "$FILE_INFO" | jq -r '.result.file_unique_id // empty')
 
             if [ -z "$FILE_PATH" ]; then
               echo "Telegram file path not found"
               exit 1
             fi
 
+            TARGET_INPUT="input/download.bin"
             curl -fsS \
               "https://api.telegram.org/file/bot${TELEGRAM_BOT_TOKEN}/${FILE_PATH}" \
-              -o input/video.html
+              -o "$TARGET_INPUT"
 
           else
             echo "No Telegram input provided"
             cp test-video.html input/video.html
           fi
 
-          if [ ! -s input/video.html ]; then
-            echo "HTML input is empty"
+          if [ ! -s "$TARGET_INPUT" ]; then
+            echo "Input file is empty"
             exit 1
           fi
 
-          if [ "$(wc -c < input/video.html)" -gt 20971520 ]; then
-            echo "HTML input exceeds 20 MB"
+          if [ "$(wc -c < "$TARGET_INPUT")" -gt 20971520 ]; then
+            echo "Input exceeds 20 MB"
             exit 1
           fi
 
-          echo "HTML input prepared successfully."
+          echo "file_unique_id=$FILE_UNIQUE_ID" >> "$GITHUB_OUTPUT"
+
+          INPUT_FILE="$TARGET_INPUT" \
+          FILE_UNIQUE_ID="$FILE_UNIQUE_ID" \
+          JOB_ID="$JOB_ID" \
+          node src/queue-cli.js prepare-zip
+
+          echo "Input prepared successfully."
+
+      - name: Install FFmpeg
+        if: success() && steps.prepare.outputs.mode != 'zip_scheduled'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg jq
+
+      - name: Install packages
+        if: success() && steps.prepare.outputs.mode != 'zip_scheduled'
+        run: npm install
+
+      - name: Install Chromium
+        if: success() && steps.prepare.outputs.mode != 'zip_scheduled'
+        run: npx playwright install --with-deps chromium
 
       # ==========================================
       # 2. RENDER MP4 VIDEO
@@ -128,8 +169,12 @@ jobs:
 
       - name: Render MP4
         id: render_video
+        if: success() && steps.prepare.outputs.mode != 'zip_scheduled'
+        env:
+          HTML_PATH: ${{ steps.prepare.outputs.html_path }}
+          VIDEO_DURATION: ${{ steps.prepare.outputs.duration || '60' }}
         run: |
-          node src/render.js input/video.html output/video.mp4 60
+          node src/render.js "$HTML_PATH" output/video.mp4 "$VIDEO_DURATION"
 
           if [ ! -s output/video.mp4 ]; then
             echo "Video rendering failed: MP4 not found"
@@ -144,9 +189,11 @@ jobs:
 
       - name: Send MP4 to Telegram Group
         id: telegram_delivery
+        if: success() && steps.prepare.outputs.mode != 'zip_scheduled'
         env:
           TELEGRAM_BOT_TOKEN: ${{ inputs.queue_mode == 'queue' && secrets.NEW_TELEGRAM_BOT_TOKEN || secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT_ID: ${{ inputs.queue_mode == 'queue' && inputs.chat_id || secrets.TELEGRAM_CHAT_ID }}
+          CHAT_ID: ${{ inputs.chat_id || secrets.TELEGRAM_CHAT_ID }}
+          VIDEO_TITLE: ${{ steps.prepare.outputs.title }}
         run: |
           if [ -z "$CHAT_ID" ]; then
             echo "Telegram chat_id is missing"
@@ -158,12 +205,17 @@ jobs:
             exit 1
           fi
 
+          CAPTION="AutoTube Flow: Rendering completed."
+          if [ -n "$VIDEO_TITLE" ]; then
+            CAPTION="AutoTube Flow: ${VIDEO_TITLE}"
+          fi
+
           RESPONSE=$(curl -sS \
             -X POST \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendVideo" \
             -F "chat_id=${CHAT_ID}" \
             -F "video=@output/video.mp4;type=video/mp4" \
-            -F "caption=AutoTube Flow: Rendering completed.")
+            -F "caption=${CAPTION}")
 
           echo "$RESPONSE" | jq '{ok: .ok, description: .description}'
           echo "$RESPONSE" | jq -e '.ok == true' > /dev/null
@@ -175,6 +227,7 @@ jobs:
       # ==========================================
 
       - name: Install YouTube API package
+        if: success() && steps.prepare.outputs.mode != 'zip_scheduled'
         run: npm install --no-save googleapis
 
       # ==========================================
@@ -183,9 +236,11 @@ jobs:
 
       - name: Upload MP4 to YouTube and Notify Telegram
         id: youtube_upload
+        if: success() && steps.prepare.outputs.mode != 'zip_scheduled'
         env:
           TELEGRAM_BOT_TOKEN: ${{ inputs.queue_mode == 'queue' && secrets.NEW_TELEGRAM_BOT_TOKEN || secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ inputs.queue_mode == 'queue' && inputs.chat_id || secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_CHAT_ID: ${{ inputs.chat_id || secrets.TELEGRAM_CHAT_ID }}
+          HTML_PATH: ${{ steps.prepare.outputs.html_path }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
@@ -392,10 +447,17 @@ jobs:
           async function uploadVideo() {
             console.log("Reading HTML SEO metadata...");
 
-            const html = fs.readFileSync(
-              "input/video.html",
-              "utf8"
-            );
+            const htmlPath = process.env.HTML_PATH || "input/video.html";
+            const html = fs.readFileSync(htmlPath, "utf8");
+
+            let preparedMeta = {};
+            if (fs.existsSync("input/video-meta.json")) {
+              try {
+                preparedMeta = JSON.parse(fs.readFileSync("input/video-meta.json", "utf8"));
+              } catch (error) {
+                console.warn("Could not read video-meta.json:", error.message);
+              }
+            }
 
             const metadata = getMetadata(html);
 
@@ -405,11 +467,12 @@ jobs:
                 ?.trim() || "";
 
             const fileName = path.basename(
-              process.env.HTML_FILE_NAME || "AutoTube-Video.html",
-              path.extname(process.env.HTML_FILE_NAME || "AutoTube-Video.html")
+              process.env.HTML_FILE_NAME || path.basename(htmlPath) || "AutoTube-Video.html",
+              path.extname(process.env.HTML_FILE_NAME || path.basename(htmlPath) || "AutoTube-Video.html")
             );
 
             const originalTitle =
+              preparedMeta.title ||
               metadata.title ||
               getMeta(html, "youtube-title") ||
               getMeta(html, "title") ||
@@ -419,6 +482,7 @@ jobs:
 
             // DESCRIPTION
             const descriptionText =
+              preparedMeta.description ||
               metadata.description ||
               getMeta(html, "youtube-description") ||
               getMeta(html, "description") ||
@@ -426,6 +490,7 @@ jobs:
 
             // HASHTAGS
             const hashtagSource =
+              preparedMeta.hashtags ||
               metadata.hashtags ||
               getMeta(html, "youtube-hashtags") ||
               "";
@@ -445,9 +510,9 @@ jobs:
             );
 
             // YOUTUBE TAGS
-            const metadataTags = Array.isArray(metadata.tags)
-              ? metadata.tags
-              : [];
+            const metadataTags = Array.isArray(preparedMeta.tags) && preparedMeta.tags.length > 0
+              ? preparedMeta.tags
+              : (Array.isArray(metadata.tags) ? metadata.tags : []);
 
             const cleanTags = [
               ...new Set([
@@ -612,7 +677,7 @@ jobs:
       # ==========================================
 
       - name: Send video record to AutoTube Dashboard
-        if: always()
+        if: always() && steps.prepare.outputs.mode != 'zip_scheduled'
         env:
           DASHBOARD_WEBHOOK_URL: ${{ secrets.DASHBOARD_WEBHOOK_URL }}
           DASHBOARD_WEBHOOK_SECRET: ${{ secrets.DASHBOARD_WEBHOOK_SECRET }}
@@ -699,11 +764,65 @@ jobs:
             end'
 
       # ==========================================
-      # 7. SAVE VIDEO ARTIFACT
+      # 7. UPDATE QUEUE STATUS ON SCHEDULE PAGE
+      # ==========================================
+
+      - name: Update AutoTube Queue Status
+        if: always() && steps.prepare.outputs.mode != 'zip_scheduled'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          QUEUE_BRANCH: ${{ github.ref_name || 'main' }}
+          JOB_ID: ${{ steps.prepare.outputs.job_id || inputs.job_id }}
+          PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
+          RENDER_OUTCOME: ${{ steps.render_video.outcome }}
+          TELEGRAM_OUTCOME: ${{ steps.telegram_delivery.outcome }}
+          YOUTUBE_OUTCOME: ${{ steps.youtube_upload.outcome }}
+          VIDEO_TITLE: ${{ steps.youtube_upload.outputs.title || steps.prepare.outputs.title }}
+          VIDEO_HASHTAGS: ${{ steps.youtube_upload.outputs.hashtags }}
+          YOUTUBE_URL: ${{ steps.youtube_upload.outputs.youtube_url }}
+          UPLOAD_ERROR: ${{ steps.youtube_upload.outputs.upload_error }}
+          JOB_TYPE: ${{ steps.prepare.outputs.mode == 'zip_entry' && 'html_zip_entry' || (steps.prepare.outputs.mode == 'zip_single_render' && 'zip' || 'html') }}
+          FILE_NAME: ${{ inputs.file_name || 'video.html' }}
+          FILE_ID: ${{ inputs.file_id }}
+          FILE_UNIQUE_ID: ${{ steps.prepare.outputs.file_unique_id }}
+          ZIP_ENTRY: ${{ steps.prepare.outputs.zip_entry || inputs.zip_entry }}
+          SOURCE_ZIP: ${{ steps.prepare.outputs.mode != 'html' && inputs.file_name || '' }}
+          DURATION: ${{ steps.prepare.outputs.duration || inputs.duration || '60' }}
+          QUEUE_MODE: ${{ inputs.queue_mode || 'manual' }}
+          CHAT_ID: ${{ inputs.chat_id }}
+          CREATE_IF_MISSING: ${{ steps.prepare.outcome == 'success' && 'true' || 'false' }}
+        run: |
+          if [ "$PREPARE_OUTCOME" != "success" ]; then
+            JOB_STATUS="failed"
+            ERROR_TEXT="Input preparation failed"
+          elif [ "$RENDER_OUTCOME" = "success" ] && \
+               [ "$TELEGRAM_OUTCOME" = "success" ] && \
+               [ "$YOUTUBE_OUTCOME" = "success" ]; then
+            JOB_STATUS="completed"
+            ERROR_TEXT=""
+          else
+            JOB_STATUS="failed"
+            ERROR_TEXT="${UPLOAD_ERROR:-}"
+            if [ "$RENDER_OUTCOME" = "failure" ]; then
+              ERROR_TEXT="Video rendering failed"
+            elif [ "$TELEGRAM_OUTCOME" = "failure" ]; then
+              ERROR_TEXT="Telegram video delivery failed"
+            elif [ "$YOUTUBE_OUTCOME" = "failure" ] && [ -z "$ERROR_TEXT" ]; then
+              ERROR_TEXT="YouTube upload failed"
+            fi
+          fi
+
+          JOB_STATUS="$JOB_STATUS" \
+          ERROR_TEXT="$ERROR_TEXT" \
+          node src/queue-cli.js update-status
+
+      # ==========================================
+      # 8. SAVE VIDEO ARTIFACT
       # ==========================================
 
       - name: Upload video artifact
-        if: always()
+        if: always() && steps.prepare.outputs.mode != 'zip_scheduled'
         uses: actions/upload-artifact@v4
         with:
           name: autotube-video-${{ inputs.job_id || 'manual-test' }}

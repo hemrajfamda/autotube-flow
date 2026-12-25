@@ -1,14 +1,760 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AutoTube Flow</title>
+  <title>AutoTube Flow — Schedule Dashboard</title>
+  <style>
+    :root {
+      --bg: #080b12;
+      --surface: #0f1522;
+      --surface-hover: #141c2d;
+      --border: #1f2a40;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --green: #34d399;
+      --green-soft: rgba(52, 211, 153, 0.14);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.14);
+      --purple: #a78bfa;
+      --purple-soft: rgba(167, 139, 250, 0.14);
+      --red: #f87171;
+      --red-soft: rgba(248, 113, 113, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at 12% -10%, rgba(56, 189, 248, 0.12), transparent 38%),
+        radial-gradient(circle at 90% 0%, rgba(167, 139, 250, 0.10), transparent 34%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 28px 18px 64px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 26px;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 12px var(--green);
+      flex-shrink: 0;
+    }
+
+    .brand p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn:hover {
+      background: var(--surface-hover);
+      border-color: #334155;
+    }
+
+    .btn-primary {
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.35);
+      color: #7dd3fc;
+    }
+
+    .btn-primary:hover {
+      background: rgba(56, 189, 248, 0.22);
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+
+    .stat-label {
+      color: var(--muted);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 6px;
+    }
+
+    .stat-value {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .stat-value.blue { color: var(--accent); }
+    .stat-value.amber { color: var(--amber); }
+    .stat-value.green { color: var(--green); }
+    .stat-value.red { color: var(--red); }
+
+    .config-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+    }
+
+    .config-items {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(148, 163, 184, 0.12);
+      color: var(--text);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+
+    .pill.slot {
+      background: var(--accent-soft);
+      color: #7dd3fc;
+      border-color: rgba(56, 189, 248, 0.25);
+    }
+
+    .next-run {
+      color: #fde68a;
+      font-weight: 600;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .tab {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .tab:hover {
+      color: var(--text);
+      border-color: #334155;
+    }
+
+    .tab.active {
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+    }
+
+    .search {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      padding: 8px 12px;
+      font-size: 13px;
+      min-width: 220px;
+      flex: 1;
+      max-width: 300px;
+    }
+
+    .search:focus {
+      outline: none;
+      border-color: rgba(56, 189, 248, 0.55);
+    }
+
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .video-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .video-card:hover {
+      background: var(--surface-hover);
+      border-color: #2b3a56;
+    }
+
+    .video-main {
+      flex: 1;
+      min-width: 240px;
+    }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+
+    .badge-queued {
+      background: var(--accent-soft);
+      color: #7dd3fc;
+      border-color: rgba(56, 189, 248, 0.3);
+    }
+
+    .badge-processing {
+      background: var(--amber-soft);
+      color: #fcd34d;
+      border-color: rgba(251, 191, 36, 0.3);
+    }
+
+    .badge-completed {
+      background: var(--green-soft);
+      color: #6ee7b7;
+      border-color: rgba(52, 211, 153, 0.3);
+    }
+
+    .badge-failed {
+      background: var(--red-soft);
+      color: #fca5a5;
+      border-color: rgba(248, 113, 113, 0.3);
+    }
+
+    .badge-zip {
+      background: var(--purple-soft);
+      color: #c4b5fd;
+      border-color: rgba(167, 139, 250, 0.3);
+    }
+
+    .badge-html {
+      background: rgba(148, 163, 184, 0.12);
+      color: #cbd5e1;
+      border-color: rgba(148, 163, 184, 0.2);
+    }
+
+    .video-title {
+      font-size: 16px;
+      font-weight: 700;
+      margin: 0 0 6px;
+      word-break: break-word;
+    }
+
+    .video-meta {
+      color: var(--muted);
+      font-size: 13px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .video-error {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--red-soft);
+      border: 1px solid rgba(248, 113, 113, 0.25);
+      color: #fecaca;
+      font-size: 12px;
+      word-break: break-word;
+    }
+
+    .video-side {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      min-width: 170px;
+    }
+
+    .schedule-time {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+      text-align: right;
+    }
+
+    .schedule-rel {
+      font-size: 12px;
+      color: var(--muted);
+      text-align: right;
+    }
+
+    .empty {
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: 16px;
+      padding: 40px 20px;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    .empty h3 {
+      margin: 0 0 8px;
+      color: var(--text);
+      font-size: 18px;
+    }
+
+    .empty code {
+      background: rgba(148, 163, 184, 0.14);
+      padding: 2px 6px;
+      border-radius: 6px;
+      color: #cbd5e1;
+      font-size: 12px;
+    }
+
+    footer {
+      margin-top: 28px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .error-banner {
+      background: var(--red-soft);
+      border: 1px solid rgba(248, 113, 113, 0.3);
+      color: #fecaca;
+      border-radius: 12px;
+      padding: 12px 16px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      display: none;
+    }
+
+    @media (max-width: 640px) {
+      .video-side {
+        align-items: flex-start;
+        min-width: 0;
+      }
+      .schedule-time, .schedule-rel {
+        text-align: left;
+      }
+    }
+  </style>
 </head>
-<body style="background:#080b12;color:white;font-family:Arial;text-align:center;padding:60px 15px">
-  <h1>AutoTube Flow</h1>
-  <p>Telegram HTML Video Automation</p>
-  <p>Server is deployed.</p>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1><span class="dot"></span>AutoTube Flow</h1>
+        <p>HTML &amp; ZIP Video Auto-Scheduler Dashboard</p>
+      </div>
+      <div class="header-actions">
+        <span id="last-updated" style="color: var(--muted); font-size: 12px;">Loading...</span>
+        <button id="refresh-btn" class="btn btn-primary" type="button">↻ Refresh</button>
+      </div>
+    </header>
+
+    <div id="error-banner" class="error-banner"></div>
+
+    <section class="stats">
+      <div class="stat-card">
+        <div class="stat-label">Total Videos</div>
+        <div id="stat-total" class="stat-value">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Scheduled</div>
+        <div id="stat-queued" class="stat-value blue">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Processing</div>
+        <div id="stat-processing" class="stat-value amber">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Completed</div>
+        <div id="stat-completed" class="stat-value green">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Failed</div>
+        <div id="stat-failed" class="stat-value red">0</div>
+      </div>
+    </section>
+
+    <section class="config-bar">
+      <div class="config-items">
+        <span>Timezone: <strong id="cfg-tz">Asia/Kolkata</strong></span>
+        <span>Daily Limit: <strong id="cfg-limit">3</strong></span>
+        <span>Slots: <span id="cfg-slots"></span></span>
+      </div>
+      <div id="next-run" class="next-run">Next video: —</div>
+    </section>
+
+    <section class="controls">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-filter="all" type="button">All</button>
+        <button class="tab" data-filter="queued" type="button">Scheduled</button>
+        <button class="tab" data-filter="processing" type="button">Processing</button>
+        <button class="tab" data-filter="completed" type="button">Completed</button>
+        <button class="tab" data-filter="failed" type="button">Failed</button>
+      </div>
+      <input id="search-input" class="search" type="search" placeholder="Search title, file, or ZIP name...">
+    </section>
+
+    <main id="video-list" class="list">
+      <div class="empty"><h3>Loading schedule...</h3></div>
+    </main>
+
+    <footer>
+      Auto-refreshes every 60 seconds • Reads live queue from <code>data/video-queue.json</code>
+    </footer>
+  </div>
+
+  <script>
+    const REMOTE_QUEUE_URL =
+      "https://raw.githubusercontent.com/hemrajfamda/autotube-flow/main/data/video-queue.json";
+    const LOCAL_QUEUE_URL = "./data/video-queue.json";
+
+    let queueData = {
+      timezone: "Asia/Kolkata",
+      daily_limit: 3,
+      upload_slots: ["09:00", "15:00", "19:00"],
+      videos: []
+    };
+    let activeFilter = "all";
+    let searchQuery = "";
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function formatDateTime(iso, tz) {
+      if (!iso) return "Not scheduled";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return String(iso);
+      try {
+        const formatted = new Intl.DateTimeFormat("en-IN", {
+          timeZone: tz || "Asia/Kolkata",
+          day: "2-digit",
+          month: "short",
+          year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: true
+        }).format(d);
+        return formatted + (tz === "Asia/Kolkata" ? " IST" : ` (${tz})`);
+      } catch {
+        return d.toISOString();
+      }
+    }
+
+    function formatRelative(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return "";
+      const diffMs = d.getTime() - Date.now();
+      const absMin = Math.round(Math.abs(diffMs) / 60000);
+      const days = Math.floor(absMin / 1440);
+      const hours = Math.floor((absMin % 1440) / 60);
+      const mins = absMin % 60;
+
+      const parts = [];
+      if (days > 0) parts.push(`${days}d`);
+      if (hours > 0) parts.push(`${hours}h`);
+      if (days === 0 && mins > 0) parts.push(`${mins}m`);
+      const text = parts.join(" ") || "now";
+
+      if (Math.abs(diffMs) < 60000) return "due now";
+      return diffMs > 0 ? `in ${text}` : `${text} ago`;
+    }
+
+    function safeUrl(url) {
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+          return parsed.href;
+        }
+      } catch {}
+      return "";
+    }
+
+    function normalizeStatus(status) {
+      const s = String(status || "queued").toLowerCase();
+      if (s === "success" || s === "done" || s === "uploaded") return "completed";
+      if (s === "running") return "processing";
+      return s;
+    }
+
+    function render() {
+      const tz = queueData.timezone || "Asia/Kolkata";
+      const slots = Array.isArray(queueData.upload_slots) ? queueData.upload_slots : [];
+      const videos = Array.isArray(queueData.videos) ? queueData.videos : [];
+
+      const counts = { total: videos.length, queued: 0, processing: 0, completed: 0, failed: 0 };
+      for (const v of videos) {
+        const st = normalizeStatus(v.status);
+        if (st in counts) counts[st]++;
+      }
+
+      document.getElementById("stat-total").textContent = counts.total;
+      document.getElementById("stat-queued").textContent = counts.queued;
+      document.getElementById("stat-processing").textContent = counts.processing;
+      document.getElementById("stat-completed").textContent = counts.completed;
+      document.getElementById("stat-failed").textContent = counts.failed;
+
+      document.getElementById("cfg-tz").textContent = tz;
+      document.getElementById("cfg-limit").textContent = queueData.daily_limit || 3;
+      document.getElementById("cfg-slots").innerHTML = slots
+        .map(s => `<span class="pill slot">${escapeHtml(s)}</span>`)
+        .join(" ");
+
+      const upcoming = videos
+        .filter(v => normalizeStatus(v.status) === "queued" && v.scheduled_at)
+        .sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at));
+
+      const nextEl = document.getElementById("next-run");
+      if (upcoming.length > 0) {
+        const next = upcoming[0];
+        nextEl.textContent = `Next video: ${formatDateTime(next.scheduled_at, tz)} (${formatRelative(next.scheduled_at)})`;
+      } else {
+        nextEl.textContent = "Next video: None queued";
+      }
+
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = videos.filter(v => {
+        const st = normalizeStatus(v.status);
+        if (activeFilter !== "all" && st !== activeFilter) return false;
+        if (!q) return true;
+        const haystack = [
+          v.title,
+          v.file_name,
+          v.source_zip,
+          v.zip_entry,
+          v.job_id,
+          v.hashtags
+        ].filter(Boolean).join(" ").toLowerCase();
+        return haystack.includes(q);
+      });
+
+      const priority = { processing: 0, queued: 1, failed: 2, completed: 3 };
+      filtered.sort((a, b) => {
+        const sa = normalizeStatus(a.status);
+        const sb = normalizeStatus(b.status);
+        const pa = priority[sa] ?? 9;
+        const pb = priority[sb] ?? 9;
+        if (pa !== pb) return pa - pb;
+        if (sa === "queued") {
+          return new Date(a.scheduled_at || a.received_at || 0) - new Date(b.scheduled_at || b.received_at || 0);
+        }
+        return new Date(b.completed_at || b.started_at || b.received_at || 0) -
+          new Date(a.completed_at || a.started_at || a.received_at || 0);
+      });
+
+      const listEl = document.getElementById("video-list");
+      if (filtered.length === 0) {
+        listEl.innerHTML = `
+          <div class="empty">
+            <h3>${videos.length === 0 ? "No videos scheduled yet" : "No matching videos"}</h3>
+            <p>
+              Telegram bot par <code>.html</code> ya <code>.zip</code> file bhejein.<br>
+              ZIP ke andar jitni bhi HTML videos hongi, woh apne time slots ke hisaab se ek-ek karke schedule ho jayengi.
+            </p>
+            <p style="font-size:12px;margin-top:10px;">
+              Optional: ZIP caption me <code>/schedule 2026-12-26 09:00</code> ya ZIP ke andar <code>manifest.json</code> bhej sakte hain.
+            </p>
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map(v => {
+        const status = normalizeStatus(v.status);
+        const statusLabel = {
+          queued: "Scheduled",
+          processing: "Processing",
+          completed: "Completed",
+          failed: "Failed"
+        }[status] || status;
+
+        const isZip = v.type === "html_zip_entry" || v.type === "zip" || Boolean(v.source_zip);
+        const title = v.title || v.file_name || v.zip_entry || "Untitled Video";
+        const yt = safeUrl(v.youtube_url);
+        const timeIso = v.scheduled_at || v.completed_at || v.received_at;
+        const timeLabel = v.scheduled_at ? formatDateTime(v.scheduled_at, tz) : formatDateTime(timeIso, tz);
+        const relLabel = status === "queued" && v.scheduled_at
+          ? formatRelative(v.scheduled_at)
+          : (v.completed_at ? `Done ${formatRelative(v.completed_at)}` : formatRelative(timeIso));
+
+        return `
+          <article class="video-card">
+            <div class="video-main">
+              <div class="badges">
+                <span class="badge badge-${escapeHtml(status)}">${escapeHtml(statusLabel)}</span>
+                <span class="badge ${isZip ? "badge-zip" : "badge-html"}">${isZip ? "ZIP Video" : "HTML"}</span>
+              </div>
+              <h2 class="video-title">${escapeHtml(title)}</h2>
+              <div class="video-meta">
+                <span>File: ${escapeHtml(v.zip_entry || v.file_name || "video.html")}</span>
+                ${v.source_zip ? `<span>Pack: ${escapeHtml(v.source_zip)}</span>` : ""}
+                <span>Duration: ${escapeHtml(v.duration || 60)}s</span>
+              </div>
+              ${v.error ? `<div class="video-error">${escapeHtml(v.error)}</div>` : ""}
+            </div>
+            <div class="video-side">
+              <div class="schedule-time">${escapeHtml(timeLabel)}</div>
+              <div class="schedule-rel">${escapeHtml(relLabel)}</div>
+              ${yt ? `<a class="btn btn-primary" href="${escapeHtml(yt)}" target="_blank" rel="noopener noreferrer">▶ Watch on YouTube</a>` : ""}
+            </div>
+          </article>
+        `;
+      }).join("");
+    }
+
+    async function loadQueue() {
+      const banner = document.getElementById("error-banner");
+      banner.style.display = "none";
+
+      const bust = `?t=${Date.now()}`;
+      let loaded = null;
+      let lastError = null;
+
+      for (const url of [REMOTE_QUEUE_URL + bust, LOCAL_QUEUE_URL + bust]) {
+        try {
+          const resp = await fetch(url, { cache: "no-store" });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json();
+          if (data && typeof data === "object") {
+            loaded = data;
+            break;
+          }
+        } catch (err) {
+          lastError = err;
+        }
+      }
+
+      if (loaded) {
+        queueData = loaded;
+        document.getElementById("last-updated").textContent =
+          `Updated ${new Date().toLocaleTimeString()}`;
+      } else {
+        banner.style.display = "block";
+        banner.textContent = `Could not load schedule data: ${lastError?.message || "unknown error"}`;
+      }
+
+      render();
+    }
+
+    document.querySelectorAll(".tab").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeFilter = btn.dataset.filter || "all";
+        render();
+      });
+    });
+
+    document.getElementById("search-input").addEventListener("input", e => {
+      searchQuery = e.target.value || "";
+      render();
+    });
+
+    document.getElementById("refresh-btn").addEventListener("click", () => loadQueue());
+
+    loadQueue();
+    setInterval(loadQueue, 60000);
+    setInterval(render, 30000);
+  </script>
 </body>
 </html>

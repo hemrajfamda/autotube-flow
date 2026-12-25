@@ -1,0 +1,38 @@
+name: AutoTube Flow - Queue Scheduler
+
+on:
+  schedule:
+    # Check every 15 minutes so default IST slots (09:00, 15:00, 19:00)
+    # and custom manifest/caption scheduled times run automatically.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: autotube-scheduler
+  cancel-in-progress: false
+
+jobs:
+  dispatch-due:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check due scheduled videos and dispatch render
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          QUEUE_BRANCH: ${{ github.ref_name || 'main' }}
+          RENDER_WORKFLOW: render.yml
+        run: node src/queue-cli.js run-scheduler
