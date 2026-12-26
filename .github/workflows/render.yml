@@ -245,6 +245,7 @@ jobs:
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           HTML_FILE_NAME: ${{ inputs.file_name }}
+          JOB_ID: ${{ steps.prepare.outputs.job_id || inputs.job_id }}
         run: |
           node <<'NODE'
           const fs = require("fs");
@@ -590,8 +591,57 @@ jobs:
               auth: oauth2Client
             });
 
+            // DETERMINE EXACT PUBLISH TIME (YouTube publishAt if pre-uploaded early)
+            let publishAtIso = "";
+            let visibilityLabel = "Public";
+            let visibilityOutput = "public";
+            let scheduleIstText = "";
+
+            if (process.env.JOB_ID && fs.existsSync("data/video-queue.json")) {
+              try {
+                const queueData = JSON.parse(fs.readFileSync("data/video-queue.json", "utf8"));
+                const match = (queueData.videos || []).find(v => v.job_id === process.env.JOB_ID);
+                if (match?.scheduled_at) {
+                  const targetMs = new Date(match.scheduled_at).getTime();
+                  if (!Number.isNaN(targetMs) && targetMs > Date.now() + 2 * 60 * 1000) {
+                    publishAtIso = new Date(targetMs).toISOString();
+                    visibilityOutput = "scheduled";
+                    const tz = queueData.timezone || "Asia/Kolkata";
+                    scheduleIstText = new Intl.DateTimeFormat("en-IN", {
+                      timeZone: tz,
+                      day: "2-digit",
+                      month: "short",
+                      year: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: true
+                    }).format(new Date(targetMs)) + (tz === "Asia/Kolkata" ? " IST" : ` (${tz})`);
+                    visibilityLabel = `Scheduled (${scheduleIstText})`;
+                    setOutput("visibility", visibilityOutput);
+                  }
+                }
+              } catch (error) {
+                console.warn("Could not check scheduled_at from queue:", error.message);
+              }
+            }
+
+            const videoStatus = publishAtIso
+              ? {
+                  privacyStatus: "private",
+                  publishAt: publishAtIso,
+                  selfDeclaredMadeForKids: false
+                }
+              : {
+                  privacyStatus: "public",
+                  selfDeclaredMadeForKids: false
+                };
+
             // UPLOAD VIDEO
-            console.log("Starting YouTube upload...");
+            console.log(
+              publishAtIso
+                ? `Starting YouTube scheduled upload (publishAt=${publishAtIso})...`
+                : "Starting YouTube upload..."
+            );
 
             const response = await youtube.videos.insert({
               part: ["snippet", "status"],
@@ -604,10 +654,7 @@ jobs:
                   tags: youtubeTags
                 },
 
-                status: {
-                  privacyStatus: "public",
-                  selfDeclaredMadeForKids: false
-                }
+                status: videoStatus
               },
 
               media: {
@@ -634,15 +681,18 @@ jobs:
             console.log("--------------------------------");
             console.log("YOUTUBE UPLOAD SUCCESSFUL");
             console.log("Video URL:", videoUrl);
+            console.log("Visibility:", visibilityLabel);
             console.log("--------------------------------");
 
             // TELEGRAM SUCCESS NOTIFICATION
             await notifyTelegram(
-              "✅ AutoTube Flow: YouTube Upload Successful!\n\n" +
+              (publishAtIso
+                ? "⏰ AutoTube Flow: YouTube Scheduled Successfully!\n\n"
+                : "✅ AutoTube Flow: YouTube Upload Successful!\n\n") +
               "🎬 Title: " + title + "\n\n" +
               "🏷 Hashtags: " +
               (hashtags.join(" ") || "None") +
-              "\n\n🌍 Visibility: Public\n\n" +
+              "\n\n🌍 Visibility: " + visibilityLabel + "\n\n" +
               "🔗 YouTube Link:\n" + videoUrl
             );
           }

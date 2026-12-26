@@ -224,6 +224,25 @@ test("pickDueVideo selects earliest due queued video and ignores future ones", (
   assert.equal(pickDueVideo(queue, now)?.job_id, "due-first");
 });
 
+test("pickDueVideo supports lookaheadMs for pre-slot YouTube publishAt uploads", () => {
+  const now = new Date("2026-12-26T03:00:00.000Z"); // 08:30 IST
+  const queue = {
+    videos: [
+      { job_id: "slot-0900", status: "queued", scheduled_at: "2026-12-26T03:30:00.000Z" }, // 09:00 IST
+      { job_id: "slot-1500", status: "queued", scheduled_at: "2026-12-26T09:30:00.000Z" }  // 15:00 IST
+    ]
+  };
+  assert.equal(pickDueVideo(queue, now), null);
+  assert.equal(
+    pickDueVideo(queue, now, { lookaheadMs: 45 * 60 * 1000 })?.job_id,
+    "slot-0900"
+  );
+  assert.equal(
+    pickDueVideo(queue, now, { lookaheadMs: 15 * 60 * 1000 }),
+    null
+  );
+});
+
 test("addZipVideos and updateVideoStatus handle same zip file_id with distinct zip_entry items", async () => {
   const originalFetch = global.fetch;
   const originalToken = process.env.GITHUB_TOKEN;

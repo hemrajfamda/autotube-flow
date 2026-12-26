@@ -223,10 +223,13 @@ export function computeNextSlots(queueData = {}, count = 1, options = {}) {
 }
 
 /**
- * Picks the earliest due queued video (scheduled_at <= now), or the oldest unscheduled queued video.
+ * Picks the earliest due queued video (scheduled_at <= now + lookaheadMs),
+ * or the oldest unscheduled queued video.
  */
-export function pickDueVideo(queueData = {}, now = new Date()) {
+export function pickDueVideo(queueData = {}, now = new Date(), options = {}) {
   const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  const lookaheadMs = Math.max(0, Number(options.lookaheadMs) || 0);
+  const cutoffMs = nowMs + lookaheadMs;
   const videos = Array.isArray(queueData.videos) ? queueData.videos : [];
 
   const due = videos
@@ -234,7 +237,7 @@ export function pickDueVideo(queueData = {}, now = new Date()) {
       if (!v || v.status !== "queued") return false;
       if (!v.scheduled_at) return true;
       const t = new Date(v.scheduled_at).getTime();
-      return !Number.isNaN(t) && t <= nowMs;
+      return !Number.isNaN(t) && t <= cutoffMs;
     })
     .sort((a, b) => {
       const aTime = a.scheduled_at ? new Date(a.scheduled_at).getTime() : new Date(a.received_at || 0).getTime();
