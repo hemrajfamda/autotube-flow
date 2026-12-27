@@ -359,6 +359,11 @@ async function dispatchRenderWorkflow(video) {
 
 async function cmdRunScheduler() {
   const now = new Date();
+  const rawLookahead = Number(process.env.SCHEDULER_LOOKAHEAD_MINUTES ?? 0);
+  const lookaheadMinutes = Number.isFinite(rawLookahead) && rawLookahead > 0
+    ? Math.min(180, rawLookahead)
+    : 0;
+  const lookaheadMs = lookaheadMinutes * 60 * 1000;
 
   const outcome = await mutateQueue(data => {
     const videos = Array.isArray(data.videos) ? data.videos : [];
@@ -389,7 +394,7 @@ async function cmdRunScheduler() {
       };
     }
 
-    const due = pickDueVideo(data, now);
+    const due = pickDueVideo(data, now, { lookaheadMs });
     if (!due) {
       return {
         changed,
@@ -418,7 +423,11 @@ async function cmdRunScheduler() {
   }
 
   if (outcome.action === "idle") {
-    console.log("Scheduler check: no due videos right now.");
+    console.log(
+      lookaheadMinutes > 0
+        ? `Scheduler check: no videos due within next ${lookaheadMinutes} min.`
+        : "Scheduler check: no due videos right now."
+    );
     return;
   }
 
@@ -427,7 +436,12 @@ async function cmdRunScheduler() {
     ? formatInTimeZone(video.scheduled_at, outcome.timezone)
     : "immediate";
 
-  console.log(`Dispatching scheduled video ${video.job_id} (${video.file_name}) [${scheduledText}]...`);
+  const isPreUpload = video.scheduled_at &&
+    new Date(video.scheduled_at).getTime() > now.getTime() + 2 * 60 * 1000;
+
+  console.log(
+    `Dispatching ${isPreUpload ? "pre-scheduled" : "due"} video ${video.job_id} (${video.file_name}) [${scheduledText}]...`
+  );
 
   try {
     await dispatchRenderWorkflow(video);

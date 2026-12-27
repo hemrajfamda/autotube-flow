@@ -2,9 +2,12 @@ name: AutoTube Flow - Queue Scheduler
 
 on:
   schedule:
-    # Check every 15 minutes so default IST slots (09:00, 15:00, 19:00)
-    # and custom manifest/caption scheduled times run automatically.
-    - cron: "*/15 * * * *"
+    # Lower frequency reduces GitHub cron throttling compared to */15.
+    # Hourly sweep runs at 08:30, 14:30, 18:30 IST (30 min before default slots)
+    # so videos render early and publish at exact IST time via YouTube publishAt.
+    - cron: "0 * * * *"
+    # Backup triggers right on the default IST slots (09:00, 15:00, 19:00 IST).
+    - cron: "30 3,9,13 * * *"
   workflow_dispatch:
 
 permissions:
@@ -35,4 +38,5 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           QUEUE_BRANCH: ${{ github.ref_name || 'main' }}
           RENDER_WORKFLOW: render.yml
+          SCHEDULER_LOOKAHEAD_MINUTES: "45"
         run: node src/queue-cli.js run-scheduler
