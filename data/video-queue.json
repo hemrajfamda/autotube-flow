@@ -435,15 +435,15 @@
       "duration": 60,
       "queue_mode": "queue",
       "chat_id": "-1005889128116",
-      "status": "processing",
+      "status": "failed",
       "scheduled_at": "2027-01-01T03:30:00.000Z",
       "received_at": "2026-12-29T03:53:37.995Z",
       "started_at": "2027-01-01T03:04:39.110Z",
-      "completed_at": "",
+      "completed_at": "2027-01-01T03:04:49.659Z",
       "attempts": 1,
       "hashtags": "",
       "youtube_url": "",
-      "error": ""
+      "error": "Input preparation failed"
     },
     {
       "job_id": "6ef3257d-73e9-46df-8937-a5977ea5897d",
